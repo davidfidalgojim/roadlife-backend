@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+.git/
+.env*
+.idea/
+.vscode/
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+tmp/
+data/
+postgres-data/
