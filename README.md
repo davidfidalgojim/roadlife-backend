@@ -2,38 +2,65 @@
 
 **Life happens on the road.**
 
-API REST independiente con NestJS, TypeScript y una base local PostgreSQL 17 con PostGIS 3.5. TypeORM dispone de una fuente de datos para futuras migraciones. `GET /health` comprueba que la API responde y devuelve `{"status":"ok"}`. El arranque de la API y su prueba de salud son independientes de la base de datos.
+API REST de RoadLife. NestJS, Passport JWT, TypeORM y PostgreSQL 17 con PostGIS 3.5. La autenticación adapta el módulo de miniOS a cuentas particulares. `src/auth/` gestiona credenciales y sesiones, `src/users/` gestiona cuentas y perfiles, y `src/database/migrations/` controla el esquema de PostgreSQL.
 
-## Requisitos y desarrollo
+## Iniciar el entorno
 
-Node.js 24 LTS (24.11 o posterior), npm y, para los contenedores, Docker con Compose. Copia `.env.example` a `.env` y sustituye la contraseña ilustrativa antes de iniciar PostgreSQL.
+Requiere Docker Desktop con Compose. Node.js 24 LTS (24.11 o posterior) y npm se necesitan para ejecutar las comprobaciones en el host.
 
-```sh
+En PowerShell, desde este directorio, genera un `.env` local solo si aún no existe:
+
+```powershell
+if (!(Test-Path .env)) {
+  $jwt = node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+  $db = node -e "console.log(require('node:crypto').randomBytes(24).toString('hex'))"
+  (Get-Content .env.example) -replace '^JWT_SECRET=$', "JWT_SECRET=$jwt" -replace '^POSTGRES_PASSWORD=$', "POSTGRES_PASSWORD=$db" | Set-Content -Encoding utf8 .env
+}
+docker compose config --quiet
+docker compose up -d --build --wait
+docker compose ps --all
+Invoke-RestMethod http://127.0.0.1:3000/health
+```
+
+`PORT` es el puerto de la API en el host y `API_BIND_ADDRESS` controla su interfaz de escucha. El valor predeterminado es `127.0.0.1`. PostgreSQL usa la red privada de Compose y el volumen `postgres-data`. Mantén las credenciales de un volumen existente, ya que las variables de inicialización no cambian su contraseña posteriormente.
+
+La imagen de PostGIS habilita la extensión al inicializar un volumen nuevo. El servicio `migrate` aplica las migraciones versionadas después del health check de PostgreSQL y antes de arrancar la API. Su salida normal es código 0. Para consultar la versión y el historial:
+
+```powershell
+docker compose exec -T db psql -U roadlife -d roadlife -c "SELECT PostGIS_Lib_Version(); SELECT name FROM migrations;"
+```
+
+`npm run build` y `npm run migration:run` permiten aplicar las migraciones desde el host si `POSTGRES_HOST` y el resto de parámetros apuntan a una instancia accesible. El backend también puede arrancar con `npm run start:dev` apuntando a una base ya migrada.
+
+Si la red de desarrollo usa una CA corporativa, la imagen acepta un secreto opcional de BuildKit llamado `npm_ca`. Para reconstruir en esa red, define temporalmente ese secreto en la configuración de build de `api` y `migrate` y apunta a un PEM de confianza del equipo. Si la imagen local ya está construida, puedes arrancarla con `docker compose up -d --no-build --wait`.
+
+## Contrato de autenticación
+
+Las respuestas con datos usan `{ code, data }`. El perfil contiene solo `id`, `username`, `email`, `avatarUrl`, `createdAt` y `updatedAt`.
+
+| Método y ruta | Entrada | Resultado |
+| --- | --- | --- |
+| `POST /auth/register` | `username`, `email`, `password`, `acceptedTerms: true` | `201` con perfil. Después se inicia sesión. |
+| `POST /auth/login` | `email`, `password` | `200` con `accessToken`, `refreshToken` y `expiresIn` en segundos. |
+| `POST /auth/refresh` | `refreshToken` | `200` con tokens y rotación del refresh anterior. |
+| `POST /auth/logout` | `refreshToken` | `204` y revocación de la sesión. |
+| `GET /users/me` | `Authorization: Bearer <accessToken>` | `200` con perfil. |
+| `GET /health` | — | `200` con `{"status":"ok"}` si la base responde. |
+
+`400` indica datos inválidos, `401` credenciales o sesión inválidas, `409` correo o usuario duplicado y `429` demasiados intentos. El nombre de usuario acepta de 3 a 32 letras ASCII, números, puntos, guiones y guiones bajos. Correo y usuario se normalizan a minúsculas.
+
+Las contraseñas usan bcrypt con costo 12 y el límite de entrada de 72 bytes se comprueba antes del hashing. Passport comprueba el JWT, su emisor, audiencia y la sesión asociada. El JWT dura 15 minutos. El refresh es opaco, se guarda como hash SHA-256, rota con una actualización condicional y vence 30 días después del inicio de sesión. El cierre de sesión invalida también el acceso con el JWT de esa sesión. La configuración requiere `JWT_SECRET` y `POSTGRES_PASSWORD` propios de cada entorno.
+
+## Pruebas y alcance
+
+```powershell
 npm ci
-npm run start:dev
 npm run build
 npm run lint
 npm run test
+npm run test:integration
 ```
 
-Por defecto, el endpoint local está en `http://127.0.0.1:3000/health`.
+La integración ejercita HTTP y PostgreSQL reales y crea cuentas de prueba en la instancia que escucha en `http://127.0.0.1:3000`. Usa `ROADLIFE_TEST_API_URL` para otra instancia de desarrollo. Garaje, recorridos, estadísticas, mapas y grabación siguen siendo demostraciones del frontend. La autenticación social, el correo y la recuperación de contraseña quedan pendientes.
 
-```sh
-docker compose config --quiet
-docker compose up --build
-docker compose exec db psql -U roadlife -d roadlife -c "SELECT PostGIS_Full_Version();"
-docker compose down
-```
-
-Si cambias el usuario o el nombre de la base, usa tus valores en el comando `psql`. Compose publica solo la API en loopback. PostgreSQL se alcanza por el nombre `db` desde la red de Compose y conserva sus datos en un volumen gestionado por Docker.
-
-## Estructura y convenciones
-
-- `src/common/` reserva infraestructura transversal.
-- `src/config/` contiene la configuración de arranque.
-- `src/database/` contiene la fuente de datos y reserva el directorio de migraciones.
-- `test/` verifica el contrato HTTP de salud. `docs/` recoge decisiones de arquitectura.
-
-Las futuras funcionalidades se distribuirán en módulos NestJS con sus controladores, servicios, DTO y entidades cuando proceda. Los entornos development, testing y production se configuran mediante variables de entorno. Para producción se prevé un VPS de OVHcloud y la URL `https://roadlife-api.davidfidalgo.dev`.
-
-El alcance actual es la base de ejecución y desarrollo. La autenticación JWT, el garaje, los recorridos y las estadísticas se incorporarán en fases posteriores. Consulta el [ADR 0001](docs/adr/0001-modular-api.md).
+La producción está prevista en OVHcloud con HTTPS en `https://roadlife-api.davidfidalgo.dev`. El [ADR 0002](docs/adr/0002-backend-and-authentication.md) explica la decisión de arquitectura.

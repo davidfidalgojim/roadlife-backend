@@ -2,16 +2,35 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import 'reflect-metadata';
 
+import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from '../dist/app.module.js';
+import { getDataSourceToken } from '@nestjs/typeorm';
+import { HealthController } from '../dist/health.controller.js';
 
-test('GET /health responds with HTTP 200 and a JSON status', async () => {
-  const app = await NestFactory.create(AppModule, { logger: false });
+test('Health reports the database check as HTTP 200 or 503', async () => {
+  let available = true;
+  class HealthTestModule {}
+  Module({
+    controllers: [HealthController],
+    providers: [{
+      provide: getDataSourceToken(),
+      useValue: {
+        async query(sql) {
+          assert.equal(sql, 'SELECT 1');
+          if (!available) throw new Error('test database unavailable');
+        },
+      },
+    }],
+  })(HealthTestModule);
+  const app = await NestFactory.create(HealthTestModule, { logger: false });
   try {
     await app.listen(0, '127.0.0.1');
-    const response = await fetch(`${await app.getUrl()}/health`);
+    const endpoint = `${await app.getUrl()}/health`;
+    const response = await fetch(endpoint);
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { status: 'ok' });
+    available = false;
+    assert.equal((await fetch(endpoint)).status, 503);
   } finally {
     await app.close();
   }

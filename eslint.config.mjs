@@ -10,6 +10,6 @@ export default defineConfig([
   {
     files: ['test/**/*.js'],
     extends: [js.configs.recommended],
-    languageOptions: {globals: {fetch: 'readonly'}},
+    languageOptions: {globals: {fetch: 'readonly', process: 'readonly', URL: 'readonly'}},
   },
 ]);
