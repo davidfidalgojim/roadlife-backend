@@ -4,7 +4,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { configuredMatcher, type EstimatedGap, type MapMatcher, type MatchedTrace } from '../geospatial/matcher.js';
 import { coordinate, processGps, type Coordinate, type Pause, type Sample } from '../geospatial/process-gps.js';
 
-const algorithm='gps-v2';
+const algorithm='gps-v3';
 
 type Claim={route_id:string;attempts:number;lease_token:string};
 type Route={started_at:Date;finished_at:Date;pauses:Pause[]};
@@ -50,6 +50,15 @@ export class RouteWorker {
             WHERE p.route_id=$1 AND p.sequence=q.seq
           `,[id,JSON.stringify(results.quality)]);
         }
+        await manager.query(
+          'UPDATE route_gps_points SET filtered_altitude=NULL WHERE route_id=$1 AND filtered_altitude IS NOT NULL',
+          [id],
+        );
+        if(results.elevations.length) await manager.query(`
+          UPDATE route_gps_points p SET filtered_altitude=h.meters
+          FROM jsonb_to_recordset($2::jsonb) h(sequence integer,meters double precision)
+          WHERE p.route_id=$1 AND p.sequence=h.sequence
+        `,[id,JSON.stringify(results.elevations)]);
         await storeGeometry(manager,id,'raw',results.raw);
         await storeGeometry(manager,id,'validated',results.validated.map(chunk=>chunk.map(coordinate)));
         await manager.query('UPDATE driving_routes SET statistics=$2::jsonb WHERE id=$1',[id,JSON.stringify(results.stats)]);

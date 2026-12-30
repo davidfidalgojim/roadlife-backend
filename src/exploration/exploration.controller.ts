@@ -18,8 +18,8 @@ export class ExplorationController {
   @Get('segments')
   @Header('Cache-Control','private, no-store')
   async segments(@CurrentUser() user:UserProfile,@Query('bbox') area='',@Query('zoom',ParseIntPipe) zoom:number,
-    @Query('vehicleId',new ParseUUIDPipe({optional:true})) vehicleId?:string) {
-    return {data:await this.exploration.segments(user.id,bbox(area,zoom),zoom,vehicleId)};
+    @Query('vehicleId',new ParseUUIDPipe({optional:true})) vehicleId?:string,@Query('includeGps') includeGps?:string) {
+    return {data:await this.exploration.segments(user.id,bbox(area,zoom),zoom,vehicleId,includeGps==='true')};
   }
 
   @Get('tiles/:z/:x/:y')

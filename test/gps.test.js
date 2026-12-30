@@ -124,3 +124,22 @@ test('Valhalla preserves partial edges and does not default unknown endpoints to
     [{edgeId:'42',start:.2,end:.7}]);
   assert.deepEqual((await matcher({id:'42'}).match(points)).edges,[]);
 });
+
+test('elevation uses the same smoothed profile for a small climb and descent',()=>{
+  const altitudes=[100,100,100,101,102,103,104,104,104,103,102,101,100,100,100];
+  const points=altitudes.map((altitude,i)=>({...sample(i,i+1,-3.7+i*.00002,6),altitude}));
+  const result=processGps(points,[],new Date(1000),new Date(16000));
+  assert.equal(result.stats.elevationGainMeters,4);
+  assert.equal(result.stats.elevationLossMeters,4);
+  assert.equal(result.stats.maxAltitudeMeters,104);
+  assert.equal(Math.max(...result.elevations.map(point=>point.meters)),104);
+});
+
+test('elevation rejects a one-point spike and never counts a jump across a GPS gap',()=>{
+  const points=[...Array.from({length:5},(_,i)=>({...sample(i,i+1,-3.7+i*.00002),altitude:i===2?130:100})),
+    ...Array.from({length:5},(_,i)=>({...sample(i+5,i+30,-3.69+i*.00002),altitude:115}))];
+  const result=processGps(points,[],new Date(1000),new Date(35000));
+  assert.equal(result.stats.elevationGainMeters,0);
+  assert.equal(result.stats.elevationLossMeters,0);
+  assert.equal(result.stats.maxAltitudeMeters,115);
+});

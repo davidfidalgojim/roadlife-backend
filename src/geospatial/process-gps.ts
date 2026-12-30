@@ -1,3 +1,5 @@
+import { elevationProfile } from './elevation.js';
+
 export type Coordinate = [number, number];
 export type Sample = {
   sequenceNumber: number; timestamp: string; latitude: number; longitude: number;
@@ -43,10 +45,9 @@ export function processGps(samples: Sample[], pauses: Pause[], startedAt: Date, 
   let previousTime = -Infinity;
   let pauseIndex = 0;
   let breakAfterPause = false;
-  let altAnchor: number | null = null;
-  let distance = 0, moving = 0, gain = 0, loss = 0, unknown = 0;
-  let validAltitudes = 0, altitudePairs = 0, speedCount = 0, gapCount = 0;
-  let minAltitude: number | null = null, maxAltitude: number | null = null, maxSpeed: number | null = null;
+  let distance = 0, moving = 0, unknown = 0;
+  let speedCount = 0, gapCount = 0;
+  let maxSpeed: number | null = null;
   const maxAccuracy = Number(process.env.GPS_FILTER_MAX_ACCURACY_METERS ?? 35) || 35;
 
   function recordUnknown(from: number, to: number) {
@@ -100,7 +101,6 @@ export function processGps(samples: Sample[], pauses: Pause[], startedAt: Date, 
       }
       validated.push([]);
       distanceAnchor = sample;
-      altAnchor = null;
     } else if (distanceAnchor) {
       // Keep short steps until their cumulative displacement clears GPS jitter.
       const displacement = haversine(coordinate(distanceAnchor), coordinate(sample));
@@ -120,22 +120,6 @@ export function processGps(samples: Sample[], pauses: Pause[], startedAt: Date, 
     previous = sample;
     previousTime = time;
     breakAfterPause = false;
-    const altitude = sample.altitude;
-    if (altitude != null && sample.verticalAccuracy != null && sample.verticalAccuracy > 0 && sample.verticalAccuracy <= 12) {
-      validAltitudes++;
-      minAltitude = Math.min(minAltitude ?? altitude, altitude);
-      maxAltitude = Math.max(maxAltitude ?? altitude, altitude);
-      if (altAnchor != null) {
-        altitudePairs++;
-        if (Math.abs(altitude - altAnchor) >= 5) {
-          gain += Math.max(0, altitude - altAnchor);
-          loss += Math.max(0, altAnchor - altitude);
-          altAnchor = altitude;
-        }
-      } else {
-        altAnchor = altitude;
-      }
-    }
     if (sample.speed != null && sample.speed <= 75 && sample.speedAccuracy != null && sample.speedAccuracy <= 3) {
       speedCount++;
       maxSpeed = Math.max(maxSpeed ?? 0, sample.speed);
@@ -144,7 +128,9 @@ export function processGps(samples: Sample[], pauses: Pause[], startedAt: Date, 
   if (!previous || (finishTime - previousTime) / 1000 > gapSeconds) {
     recordUnknown(previous ? previousTime : startTime, finishTime);
   }
+  const elevation = elevationProfile(validated);
   return {
+    elevations: elevation.heights,
     raw: raw.filter(chunk => chunk.length >= 2),
     validated: validated.filter(chunk => chunk.length >= 2),
     quality,
@@ -155,8 +141,8 @@ export function processGps(samples: Sample[], pauses: Pause[], startedAt: Date, 
       acceptedPointCount: quality.filter(point => ['accepted', 'gap_start'].includes(point.reason)).length,
       averageSpeedMetersPerSecond: moving > 0 ? distance / moving : null,
       maxSpeedMetersPerSecond: speedCount >= 3 ? maxSpeed : null,
-      minAltitudeMeters: validAltitudes >= 3 ? minAltitude : null, maxAltitudeMeters: validAltitudes >= 3 ? maxAltitude : null,
-      elevationGainMeters: altitudePairs >= 3 ? gain : null, elevationLossMeters: altitudePairs >= 3 ? loss : null,
+      minAltitudeMeters: elevation.min, maxAltitudeMeters: elevation.max,
+      elevationGainMeters: elevation.gain, elevationLossMeters: elevation.loss,
     },
   };
 }

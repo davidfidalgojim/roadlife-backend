@@ -1,12 +1,18 @@
-# Distancia GPS y tramos sin señal
+# Distancia GPS, elevación y tramos sin señal
 
-La grabadora y el procesador acumulan desplazamiento desde el último punto contabilizado. Esto conserva pasos cortos consecutivos sin sumar cada oscilación del GPS. Los originales se conservan. Se conserva el corte en pausas y en pérdidas de señal de más de 12 segundos. La migración de GPS v2 encola los recorridos ya procesados para recalcularlos desde sus puntos originales.
+La grabadora y el procesador acumulan desplazamiento desde el último punto contabilizado. Así conservan pasos cortos consecutivos sin sumar cada oscilación del GPS. Las pausas y pérdidas de señal de más de 12 segundos cortan el trazado. Los datos originales se conservan.
 
-Los tramos sin señal se cuentan como tiempo GPS desconocido. Con Valhalla configurado, el worker pide una ruta entre dos posiciones fiables de un intervalo acotado y descarta rutas alternativas, extremos alejados o distancias incompatibles con el recorrido y su duración. No se asigna automáticamente la causa de la interrupción. En el mapa, las estimaciones aparecen como líneas ámbar discontinuas en **Preferente**. Son adicionales a la distancia medida y no cuentan como carretera descubierta ni aparecen en el GPX original.
+El desnivel y su gráfica se calculan sobre un mismo perfil de elevación GPS filtrado. La mediana reduce picos aislados y el umbral de cambio se ajusta a la precisión vertical. Los cortes de señal o de precisión vertical separan el perfil. Una subida seguida de una bajada puede sumar desnivel en ambas direcciones aunque se vuelva a la cota inicial.
 
-Con un grafo regional, sigue la [guía de Valhalla y del catálogo](recorridos.md). El proveedor puede ser el contenedor del perfil regional o un servicio privado administrado por ti. El mapa base de OpenFreeMap y el grafo de carreteras son servicios distintos. [API de rutas de Valhalla](https://valhalla.github.io/valhalla/api/route/api-reference/)
+En **Mi mapa**, el trazado azul y la distancia GPS corresponden a grabaciones guardadas. Si se recorre dos veces la misma calle, ambas grabaciones contribuyen a esa distancia. Las vías confirmadas en verde se calculan con el grafo y el catálogo, deduplicando por tramo. Las calles residenciales pueden contar si el grafo las incluye y el recorrido se ajusta de forma fiable. El filtro **Solo vías confirmadas** oculta los recorridos GPS.
 
-Tras activar Valhalla, puedes volver a encolar las rutas procesadas sin proveedor. Desde el directorio del backend en el VPS, usa la misma combinación de archivos Compose del despliegue. Si cambiaste `POSTGRES_USER` o `POSTGRES_DB`, sustituye los valores de este ejemplo.
+Con Valhalla configurado, el worker pide una ruta entre dos posiciones fiables de un intervalo acotado y descarta rutas alternativas, extremos alejados o distancias incompatibles con la duración y el desplazamiento. Las estimaciones aparecen como líneas ámbar discontinuas en **Preferente**. No se incorporan a la distancia medida, las vías descubiertas ni el GPX original. [API de rutas de Valhalla](https://valhalla.github.io/valhalla/api/route/api-reference/)
+
+La migración de elevación encola las rutas guardadas con puntos sincronizados para recalcularlas sin volver a recorrerlas. El mapa base y el grafo de vías son servicios distintos. [Configurar Valhalla y el catálogo](recorridos.md)
+
+## Reprocesar al activar el grafo regional
+
+Tras activar Valhalla, puedes volver a encolar las rutas procesadas sin proveedor. Desde el backend, usa la misma combinación de archivos Compose del despliegue. Si cambiaste `POSTGRES_USER` o `POSTGRES_DB`, sustituye los valores de este ejemplo.
 
 ~~~sh
 docker compose -f docker-compose.yml -f compose.production.yml -f compose.nginx.yml exec -T db psql -v ON_ERROR_STOP=1 -U roadlife -d roadlife <<'SQL'

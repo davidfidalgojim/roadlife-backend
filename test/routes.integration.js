@@ -139,6 +139,7 @@ test('A slowly recorded walk retains its measured distance after syncing', async
     timestamp:new Date(start + index * 1000).toISOString(),
     latitude:40.45 + index * 1.65 / 111195, longitude:-3.7,
     horizontalAccuracy:8, speed:1.65, speedAccuracy:.6,
+    altitude:100 + Math.min(index,286-index,100)/20, verticalAccuracy:4,
   }));
   const post = (url, body) => request(url, {method:'POST',token,body});
   assert.equal((await post('/routes',{id,title:'GPS de prueba',startedAt:points[0].timestamp})).status,201);
@@ -160,7 +161,20 @@ test('A slowly recorded walk retains its measured distance after syncing', async
     assert.ok(route.statistics.distanceMeters>455 && route.statistics.distanceMeters<480);
     assert.ok(route.statistics.movingTimeSeconds>270);
     const geometry=await request(path+'/geometry?type=best',{token});
-    assert.equal(geometry.body.data.algorithmVersion,'gps-v2');
+    assert.equal(geometry.body.data.algorithmVersion,'gps-v3');
+    assert.ok(route.statistics.elevationGainMeters>4.5);
+    assert.ok(route.statistics.elevationLossMeters>4.5);
+    const series=await request(path+'/series',{token});
+    assert.ok(series.body.data.some(point=>point.altitude>=104.9));
+    const stats=await request('/exploration/stats',{token});
+    assert.ok(stats.body.data.recordedDistanceMeters>455);
+    assert.ok(stats.body.data.unconfirmedRouteCount>=1);
+    assert.ok(Array.isArray(stats.body.data.lastRecordedCenter));
+    const visible='/exploration/segments?bbox=-3.71,40.44,-3.69,40.46&zoom=13';
+    const gps=await request(visible+'&includeGps=true',{token});
+    assert.ok(gps.body.data.features.some(feature=>feature.properties.source==='gps'));
+    const confirmed=await request(visible,{token});
+    assert.ok(confirmed.body.data.features.every(feature=>feature.properties.source!=='gps'));
   } finally {
     await request(path,{method:'DELETE',token});
   }

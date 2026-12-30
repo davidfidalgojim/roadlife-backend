@@ -108,14 +108,14 @@ export class RoutesService {
     await this.owned(this.database.manager,owner,id);
     return this.database.query(`
       WITH reliable AS (
-        SELECT sequence,recorded_at,original,
+        SELECT sequence,recorded_at,original,filtered_altitude,
           count(*) FILTER(WHERE quality='gap_start') OVER(ORDER BY sequence) AS segment,
           row_number() OVER(ORDER BY sequence) AS number,count(*) OVER() AS total
         FROM route_gps_points
         WHERE route_id=$1 AND quality IN ('accepted','gap_start')
       )
       SELECT recorded_at AS time,segment::int,
-        CASE WHEN (original->>'verticalAccuracy')::float8 BETWEEN 0.001 AND 12 THEN (original->>'altitude')::float8 END AS altitude,
+        filtered_altitude AS altitude,
         CASE WHEN (original->>'speedAccuracy')::float8 BETWEEN 0 AND 3 AND (original->>'speed')::float8 BETWEEN 0 AND 75
           THEN (original->>'speed')::float8 END AS speed
       FROM reliable WHERE (number-1)%GREATEST(1,ceil(total/400.0)::int)=0 OR number=total

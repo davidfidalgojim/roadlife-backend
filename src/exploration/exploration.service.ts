@@ -43,7 +43,23 @@ export class ExplorationService {
         FROM unnest(covered.covered) part
       ) length ON true
     `,[owner,vehicleId??null]);
-    return result;
+    const [recorded]=await this.database.query(`
+      SELECT count(*)::int AS "recordedRouteCount",
+        COALESCE(sum((statistics->>'distanceMeters')::float8),0)::float8 AS "recordedDistanceMeters",
+        count(*) FILTER(WHERE NOT EXISTS(
+          SELECT 1 FROM route_road_segments WHERE route_id=r.id
+        ))::int AS "unconfirmedRouteCount"
+      FROM driving_routes r
+      WHERE user_id=$1 AND sync_status='synced' AND statistics ? 'distanceMeters'
+        AND ($2::uuid IS NULL OR vehicle_id=$2)
+    `,[owner,vehicleId??null]);
+    const [latest]=await this.database.query(`
+      SELECT ST_AsGeoJSON(ST_EndPoint(ST_GeometryN(g.geometry,ST_NumGeometries(g.geometry))),6)::jsonb->'coordinates' AS center
+      FROM driving_routes r JOIN route_geometries g ON g.route_id=r.id AND g.kind='validated'
+      WHERE r.user_id=$1 AND r.sync_status='synced' AND ($2::uuid IS NULL OR r.vehicle_id=$2)
+      ORDER BY r.started_at DESC,r.id DESC LIMIT 1
+    `,[owner,vehicleId??null]);
+    return {...result,...recorded,lastRecordedCenter:latest?.center??null};
   }
 
   private visibleSql() {
@@ -59,7 +75,7 @@ export class ExplorationService {
     `;
   }
 
-  async segments(owner:string,area:number[],zoom:number,vehicleId?:string) {
+  async segments(owner:string,area:number[],zoom:number,vehicleId?:string,includeGps=false) {
     await this.ensureVehicle(owner,vehicleId);
     const rows=await this.database.query(`
       WITH visible AS (${this.visibleSql()}), parts AS (
@@ -72,9 +88,28 @@ export class ExplorationService {
       SELECT id::text,visits, ST_AsGeoJSON(geom,6)::jsonb AS geometry
       FROM parts WHERE NOT ST_IsEmpty(geom) AND ST_Dimension(geom)=1
     `,[owner,vehicleId??null,...area,Math.min(.01,360/(256*(2**zoom)))]);
-    return {type:'FeatureCollection',features:rows.map((row:{id:string;visits:number;geometry:unknown})=>({
-      type:'Feature',properties:{segmentId:row.id,visits:row.visits},geometry:row.geometry,
-    }))};
+    const features=rows.map((row:{id:string;visits:number;geometry:unknown})=>({
+      type:'Feature',properties:{segmentId:row.id,visits:row.visits,source:'confirmed'},geometry:row.geometry,
+    }));
+    if(includeGps) {
+      const traces=await this.database.query(`
+        WITH candidates AS (
+          SELECT g.geometry,ST_MakeEnvelope($3,$4,$5,$6,4326) AS bounds
+          FROM route_geometries g JOIN driving_routes r ON r.id=g.route_id
+          WHERE g.kind='validated' AND r.user_id=$1 AND r.sync_status='synced'
+            AND ($2::uuid IS NULL OR r.vehicle_id=$2)
+            AND g.geometry && ST_MakeEnvelope($3,$4,$5,$6,4326)
+          ORDER BY r.started_at DESC,r.id DESC LIMIT 50
+        ), clipped AS (
+          SELECT ST_SimplifyPreserveTopology(ST_ClipByBox2D(geometry,Box2D(bounds)),$7) AS geom
+          FROM candidates
+        )
+        SELECT ST_AsGeoJSON(geom,6)::jsonb AS geometry
+        FROM clipped WHERE NOT ST_IsEmpty(geom) AND ST_Dimension(geom)=1
+      `,[owner,vehicleId??null,...area,Math.min(.01,360/(256*(2**zoom)))]) as {geometry:unknown}[];
+      features.unshift(...traces.map(row=>({type:'Feature',properties:{segmentId:'',visits:0,source:'gps'},geometry:row.geometry})));
+    }
+    return {type:'FeatureCollection',features};
   }
 
   async tile(owner:string,z:number,x:number,y:number,vehicleId?:string):Promise<Buffer> {
