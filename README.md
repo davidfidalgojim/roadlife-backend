@@ -4,6 +4,8 @@
 
 API REST de RoadLife. NestJS, Passport JWT, TypeORM y PostgreSQL 17 con PostGIS 3.5. La autenticación adapta el módulo de miniOS a cuentas particulares. `src/auth/` gestiona credenciales y sesiones, `src/users/` gestiona cuentas y perfiles, y `src/database/migrations/` controla el esquema de PostgreSQL.
 
+Para el servidor público, sigue la [guía de producción](docs/produccion.md).
+
 ## Iniciar el entorno
 
 Requiere Docker Desktop con Compose. Node.js 24 LTS (24.11 o posterior) y npm se necesitan para ejecutar las comprobaciones en el host.
@@ -40,7 +42,7 @@ Las respuestas con datos usan `{ code, data }`. El perfil contiene solo `id`, `u
 
 | Método y ruta | Entrada | Resultado |
 | --- | --- | --- |
-| `POST /auth/register` | `username`, `email`, `password`, `acceptedTerms: true` | `201` con perfil. Después se inicia sesión. |
+| `POST /auth/register` | `username`, `email`, `password`, `acceptedTerms: true` | `201` con perfil y `verificationEmailSent`. Se verifica el correo antes de iniciar sesión. |
 | `POST /auth/login` | `email`, `password` | `200` con `accessToken`, `refreshToken` y `expiresIn` en segundos. |
 | `POST /auth/refresh` | `refreshToken` | `200` con tokens y rotación del refresh anterior. |
 | `POST /auth/logout` | `refreshToken` | `204` y revocación de la sesión. |
@@ -61,6 +63,14 @@ npm run test
 npm run test:integration
 ```
 
-La integración ejercita HTTP y PostgreSQL reales y crea cuentas de prueba en la instancia que escucha en `http://127.0.0.1:3000`. Usa `ROADLIFE_TEST_API_URL` para otra instancia de desarrollo. Garaje, recorridos, estadísticas, mapas y grabación siguen siendo demostraciones del frontend. La autenticación social, el correo y la recuperación de contraseña quedan pendientes.
+La integración ejercita HTTP y PostgreSQL reales y crea cuentas de prueba en la instancia que escucha en `http://127.0.0.1:3000`. Usa `ROADLIFE_TEST_API_URL` para otra instancia de desarrollo. La autenticación social y la recuperación de contraseña quedan pendientes.
 
-La producción está prevista en OVHcloud con HTTPS en `https://roadlife-api.davidfidalgo.dev`. El [ADR 0002](docs/adr/0002-backend-and-authentication.md) explica la decisión de arquitectura.
+La producción está prevista en OVHcloud con HTTPS en `https://api-roadlife.davidfidalgo.dev`. El [ADR 0002](docs/adr/0002-backend-and-authentication.md) explica la decisión de arquitectura.
+
+## Perfil, garaje y verificación de correo
+
+El registro crea una cuenta pendiente de verificación. Las cuentas anteriores pueden solicitar su enlace desde Flutter. Consulta la [guía de perfil, garaje y correo](docs/phase-garage-profile-mail.md) para configurar SMTP, levantar Docker, revisar los endpoints y ejecutar las pruebas de integración SMTP.
+
+## Rutas y geoprocesamiento
+
+Compose aplica las migraciones y ejecuta el servicio `route-worker`. La [guía de recorridos](docs/recorridos.md) cubre el flujo offline, Valhalla, la importación del catálogo, el benchmark y el despliegue. Con la API local activa, `npm run test:routes` prueba el flujo HTTP contra PostgreSQL/PostGIS de desarrollo.

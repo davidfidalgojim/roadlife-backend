@@ -22,6 +22,11 @@ export class User {
   @Column({ type: 'boolean', name: 'is_active', default: true })
   isActive!: boolean;
 
+  @Column({type:'varchar', length:80, name:'display_name', nullable:true}) displayName!: string | null;
+  @Column({type:'varchar', length:400, nullable:true}) bio!: string | null;
+  @Column({type:'uuid', name:'avatar_key', nullable:true}) avatarKey!: string | null;
+  @Column({type:'timestamptz', name:'email_verified_at', nullable:true}) emailVerifiedAt!: Date | null;
+
   @CreateDateColumn({ type: 'timestamptz', name: 'created_at' })
   createdAt!: Date;
 

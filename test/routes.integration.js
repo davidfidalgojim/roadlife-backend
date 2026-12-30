@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const base=process.env.ROADLIFE_TEST_API_URL ?? 'http://127.0.0.1:3000';
+const password='Local-integration-test-Only1!';
+
+const sql = (statement) => execFileSync('docker', [
+  'compose', 'exec', '-T', 'db', 'psql', '-v', 'ON_ERROR_STOP=1',
+  '-U', process.env.POSTGRES_USER ?? 'roadlife', '-d', process.env.POSTGRES_DB ?? 'roadlife',
+  '-Atc', statement,
+], {encoding: 'utf8'}).trim();
+function fixtures() {
+  const sql="SELECT email FROM users WHERE username LIKE 'garage_%' AND email_verified_at IS NOT NULL ORDER BY created_at DESC LIMIT 2";
+  return execFileSync('docker',['compose','exec','-T','db','psql','-U',process.env.POSTGRES_USER ?? 'roadlife',
+    '-d',process.env.POSTGRES_DB ?? 'roadlife','-Atc',sql],{encoding:'utf8'}).trim().split(/\s+/);
+}
+
+async function request(path,{method='GET',token,body}={}) {
+  const headers=token ? {Authorization:'Bearer '+token} : {};
+  if(body) headers['Content-Type']='application/json';
+  const response=await fetch(new URL(path,base),{method,headers,body:body?JSON.stringify(body):undefined});
+  const kind=response.headers.get('content-type') ?? '';
+  return {status:response.status,body:kind.includes('json')?await response.json():await response.text()};
+}
+
+test('Persistent batch upload, worker processing, private history and GPX',async()=>{
+  const [email,other]=fixtures();
+  assert.ok(email && other,'Run npm run test:integration with the SMTP fixture first.');
+  async function login(identity) {
+    const response=await request('/auth/login',{method:'POST',body:{email:identity,password}});
+    assert.equal(response.status,200);
+    return response.body.data.accessToken;
+  }
+  const owner=await login(email);
+  const stranger=await login(other);
+  const call=(path,options={})=>request(path,{...options,token:owner});
+  const id=randomUUID();
+  const start=Date.now()-65_000;
+  const samples=[0,1,2,3,4,30,31,32].map((t,index)=>({
+    id:randomUUID(),sequenceNumber:index,timestamp:new Date(start+t*1000).toISOString(),
+    latitude:40.45,longitude:-3.7+(t<30?index:index+5)*.0001,
+    horizontalAccuracy:5,altitude:720+index,verticalAccuracy:4,speed:9,speedAccuracy:1,
+  }));
+  const metadata={id,title:'Ruta <prueba>',startedAt:new Date(start).toISOString()};
+  const path='/routes/'+id;
+  const post=(path,body)=>call(path,{method:'POST',body});
+  const before=await call('/stats/me');
+  assert.equal(before.status,200);
+  assert.equal((await post('/routes',metadata)).status,201);
+  try {
+    assert.equal((await post('/routes',metadata)).status,201);
+    assert.equal((await request(path,{token:stranger})).status,404);
+    assert.equal((await request(path)).status,401);
+    const complete={finishedAt:new Date(start+33_000).toISOString(),pointCount:samples.length,pauses:[]};
+    assert.equal((await post(path+'/complete',complete)).status,409);
+    const batch=await post(path+'/points/batch',{points:samples.slice(0,4)});
+    assert.equal(batch.status,200,JSON.stringify(batch.body));
+    assert.equal(batch.body.data.accepted,4);
+    assert.equal((await post(path+'/points/batch',{points:samples.slice(0,4)})).status,200);
+    assert.equal((await post(path+'/points/batch',{points:[{...samples[0],latitude:42}]})).status,409);
+    assert.equal((await post(path+'/complete',complete)).status,409);
+    assert.equal((await post(path+'/points/batch',{points:samples.slice(4)})).status,200);
+    assert.equal((await post(path+'/complete',complete)).body.data.received,samples.length);
+    assert.equal((await post(path+'/complete',complete)).status,200);
+
+    let status;
+    for(let i=0;i<25;i++){
+      status=(await call(path+'/processing-status')).body.data.processingStatus;
+      if(status==='processed') break;
+      await sleep(400);
+    }
+    assert.equal(status,'processed');
+    const original=(await call(path+'/geometry?type=raw')).body.data.geometry;
+    assert.equal(original.type,'MultiLineString');
+    assert.equal(original.coordinates.length,2);
+    const route=(await call(path)).body.data;
+    assert.ok(route.statistics.distanceMeters>0 && route.statistics.distanceMeters<100);
+    assert.ok(route.statistics.unknownTimeSeconds>=25);
+    assert.equal((await call('/stats/me')).body.data.routeCount,before.body.data.routeCount+1);
+    assert.equal((await call('/routes?limit=1')).body.data[0].id,id);
+    const series = await call(path + '/series');
+    assert.equal(series.status, 200);
+    const coverageBefore = (await call('/exploration/stats')).body.data;
+    const externalId = 'integration-' + id;
+    try {
+      sql(`
+        INSERT INTO road_segments(network_version, external_id, geometry, length_meters)
+        SELECT 'integration-test', '${externalId}', line, ST_Length(line::geography)
+        FROM (SELECT ST_GeomFromText('LINESTRING(-3.701 40.449,-3.699 40.449)',4326) AS line) source;
+        INSERT INTO route_road_segments(route_id,segment_id,sequence,direction,start_offset,end_offset,confidence)
+        SELECT '${id}', road.id, part.seq, part.dir, part.start_pos, part.end_pos, 1
+        FROM road_segments road CROSS JOIN
+          (VALUES(0,1,0,600000000),(1,-1,400000000,1000000000)) part(seq,dir,start_pos,end_pos)
+        WHERE road.external_id='${externalId}' AND road.network_version='integration-test';
+      `);
+      const length = Number(sql(`SELECT length_meters FROM road_segments
+        WHERE external_id='${externalId}' AND network_version='integration-test'`));
+      const coverage = (await call('/exploration/stats')).body.data;
+      assert.equal(coverage.segmentCount, coverageBefore.segmentCount + 1);
+      assert.ok(Math.abs(coverage.distanceMeters - coverageBefore.distanceMeters - length) < 0.1);
+      const detail = (await call(path)).body.data;
+      assert.ok(Math.abs(detail.statistics.newExploredDistanceMeters - length) < 0.1);
+      const area = (await call('/exploration/segments?bbox=-3.702,40.448,-3.698,40.45&zoom=13')).body.data;
+      assert.equal(area.features.length, 1);
+      assert.equal(area.features[0].properties.visits, 1);
+    } finally {
+      sql(`DELETE FROM route_road_segments WHERE route_id='${id}';
+        DELETE FROM road_segments WHERE external_id='${externalId}' AND network_version='integration-test';`);
+    }
+    const gpx=await call(path+'/export/gpx');
+    assert.equal(gpx.status,200);
+    assert.match(gpx.body,/Ruta &lt;prueba&gt;/);
+    assert.equal((gpx.body.match(/<trkseg>/g) ?? []).length,2);
+    assert.equal((gpx.body.match(/<time>/g) ?? []).length,samples.length);
+    assert.equal((await call('/exploration/segments?bbox=-4,40,-3,41&zoom=12')).body.data.type,'FeatureCollection');
+    assert.equal((await call('/exploration/segments?bbox=-180,-85,180,85&zoom=5')).status,400);
+  } finally {
+    await call(path,{method:'DELETE'});
+  }
+  assert.equal((await call(path)).status,404);
+  assert.equal((await call('/stats/me')).body.data.routeCount,before.body.data.routeCount);
+  assert.equal((await post('/routes',metadata)).status,409);
+});
+

@@ -1,3 +1,5 @@
+import { MailModule } from '../mail/mail.module.js';
+import { EmailVerificationService } from './email-verification.service.js';
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
@@ -14,7 +16,7 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
 @Module({
   imports: [
     TypeOrmModule.forFeature([RefreshToken]),
-    UsersModule,
+    UsersModule, MailModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 60 }]),
     JwtModule.registerAsync({
@@ -31,6 +33,6 @@ import { JwtStrategy } from './strategies/jwt.strategy.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  providers: [AuthService, JwtStrategy, EmailVerificationService],
 })
 export class AuthModule {}

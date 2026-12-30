@@ -1,0 +1,19 @@
+# Use only for automated SMTP tests on a development stack.
+services:
+  api:
+    environment:
+      NODE_ENV: development
+      MAIL_HOST: smtp-test
+      MAIL_PORT: "1025"
+      MAIL_USER: ""
+      MAIL_PASSWORD: ""
+      MAIL_FROM: RoadLife Tests <roadlife@example.test>
+      MAIL_SECURE: "false"
+      MAIL_REQUIRE_TLS: "false"
+    depends_on:
+      smtp-test:
+        condition: service_started
+  smtp-test:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "127.0.0.1:8025:8025"

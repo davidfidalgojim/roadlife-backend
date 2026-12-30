@@ -1,0 +1,3 @@
+api-roadlife.davidfidalgo.dev {
+	reverse_proxy api:3000
+}

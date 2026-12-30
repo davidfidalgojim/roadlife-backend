@@ -1,8 +1,7 @@
 import type { User } from '../entities/user.entity.js';
-
-export type UserProfile = Pick<User, 'id' | 'username' | 'email' | 'avatarUrl' | 'createdAt' | 'updatedAt'>;
-
-export function toUserProfile(user: User): UserProfile {
-  const { id, username, email, avatarUrl, createdAt, updatedAt } = user;
-  return { id, username, email, avatarUrl, createdAt, updatedAt };
+export function toUserProfile(user: User) {
+  const {id,username,email,displayName,bio,createdAt,updatedAt} = user;
+  return {id,username,email,displayName,bio,createdAt,updatedAt,emailVerified:!!user.emailVerifiedAt,
+    avatarUrl:user.avatarKey ? '/users/me/avatar?v='+user.avatarKey : user.avatarUrl};
 }
+export type UserProfile = ReturnType<typeof toUserProfile>;

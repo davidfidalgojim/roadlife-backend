@@ -1,3 +1,4 @@
+import { EmailVerificationService } from './email-verification.service.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -18,13 +19,16 @@ export class AuthService {
   constructor(
     private readonly users: UsersService,
     private readonly jwt: JwtService,
+    private readonly verification: EmailVerificationService,
     @InjectRepository(RefreshToken) private readonly sessions: Repository<RefreshToken>,
   ) {}
 
   async register(dto: RegisterDto) {
     this.checkPasswordSize(dto.password);
+    this.verification.requireMail();
     const user = await this.users.create(dto.username, dto.email, await hash(dto.password, 12));
-    return { code: 'USER_REGISTERED', data: toUserProfile(user) };
+    const verificationEmailSent = await this.verification.issue(user.email);
+    return { code: 'USER_REGISTERED', data: { ...toUserProfile(user), verificationEmailSent } };
   }
 
   async login(dto: LoginDto) {
@@ -34,6 +38,7 @@ export class AuthService {
     if (!matchesPassword || !user?.isActive) {
       throw new UnauthorizedException({ code: 'INVALID_CREDENTIALS' });
     }
+    if (!user.emailVerifiedAt) throw new UnauthorizedException({code:'EMAIL_NOT_VERIFIED'});
     const token = randomBytes(64).toString('hex');
     const session = await this.sessions.save(this.sessions.create({
       userId: user.id,
@@ -51,7 +56,7 @@ export class AuthService {
       where: { tokenHash, revokedAt: IsNull(), expiresAt: MoreThan(now) },
       relations: { user: true },
     });
-    if (!session?.user?.isActive) {
+    if (!session?.user?.isActive || !session.user.emailVerifiedAt) {
       throw new UnauthorizedException({ code: 'INVALID_SESSION' });
     }
     const next = randomBytes(64).toString('hex');

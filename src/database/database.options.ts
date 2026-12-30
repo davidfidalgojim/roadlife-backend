@@ -1,3 +1,6 @@
+import { Vehicle } from '../vehicles/vehicle.entity.js';
+import { VehicleImage } from '../vehicles/vehicle-image.entity.js';
+import { VehicleModification } from '../vehicles/vehicle-modification.entity.js';
 import { join } from 'node:path';
 import type { DataSourceOptions } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity.js';
@@ -15,7 +18,7 @@ export function databaseOptions(env: NodeJS.ProcessEnv): DataSourceOptions {
     username: env.POSTGRES_USER ?? 'roadlife',
     password: env.POSTGRES_PASSWORD,
     database: env.POSTGRES_DB ?? 'roadlife',
-    entities: [User, RefreshToken],
+    entities: [User, RefreshToken, Vehicle, VehicleImage, VehicleModification],
     migrations: [join(import.meta.dirname, 'migrations', '*.js')],
     uuidExtension: 'pgcrypto',
     synchronize: false,

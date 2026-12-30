@@ -15,6 +15,19 @@ services:
       HOST: 0.0.0.0
       PORT: "3000"
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+      MEDIA_DIR: /app/media
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_SECURE: ${MAIL_SECURE:-false}
+      MAIL_REQUIRE_TLS: ${MAIL_REQUIRE_TLS:-true}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_TLS_CA_PEM: ${MAIL_TLS_CA_PEM:-}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:3000}
+      EMAIL_VERIFICATION_EXPIRATION_MINUTES: ${EMAIL_VERIFICATION_EXPIRATION_MINUTES:-60}
+    volumes:
+      - roadlife-media:/app/media
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${PORT:-3000}:3000"
     depends_on:
@@ -34,6 +47,20 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  route-worker:
+    image: roadlife-backend-local
+    build: .
+    command: ["node", "dist/processing/main.js"]
+    environment:
+      <<: *postgres-client
+      MAP_MATCHING_PROVIDER: ${MAP_MATCHING_PROVIDER:-disabled}
+      MAP_MATCHING_BASE_URL: ${MAP_MATCHING_BASE_URL:-}
+      MAP_MATCHING_NETWORK_VERSION: ${MAP_MATCHING_NETWORK_VERSION:-}
+      GPS_FILTER_MAX_ACCURACY_METERS: ${GPS_FILTER_MAX_ACCURACY_METERS:-35}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
   db:
     image: postgis/postgis:17-3.5
     environment:
@@ -50,3 +77,5 @@ services:
 
 volumes:
   postgres-data:
+
+  roadlife-media:

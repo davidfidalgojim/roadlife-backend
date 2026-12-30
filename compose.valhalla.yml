@@ -1,0 +1,14 @@
+services:
+  route-worker:
+    environment:
+      MAP_MATCHING_PROVIDER: valhalla
+      MAP_MATCHING_BASE_URL: http://valhalla:8002/
+      MAP_MATCHING_NETWORK_VERSION: ${MAP_MATCHING_NETWORK_VERSION:-}
+  valhalla:
+    profiles: [routing]
+    image: ${VALHALLA_IMAGE:-ghcr.io/valhalla/valhalla:latest}
+    entrypoint: ["valhalla_service"]
+    command: ["/data/valhalla.json", "1"]
+    volumes:
+      - "${VALHALLA_DATA_DIR:-./routing-data}:/data:ro"
+    restart: unless-stopped

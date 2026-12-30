@@ -11,10 +11,13 @@
     "start:dev": "npm run build && npm start",
     "lint": "eslint src test",
     "pretest": "npm run build",
-    "test": "node --test test/health.test.js",
+    "test": "node --test test/health.test.js test/gps.test.js",
     "typeorm": "node --env-file-if-exists=.env ./node_modules/typeorm/cli.js",
     "test:integration": "node --test test/auth.integration.js",
-    "migration:run": "npm run typeorm -- migration:run -d dist/database/data-source.js"
+    "migration:run": "npm run typeorm -- migration:run -d dist/database/data-source.js",
+    "catalog:import": "node --env-file-if-exists=.env dist/exploration/import-catalog.js",
+    "start:worker": "node --env-file-if-exists=.env dist/processing/main.js",
+    "test:routes": "node --test test/routes.integration.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.0",
@@ -28,17 +31,20 @@
     "bcrypt": "^6.0.0",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "nodemailer": "^11.4.1",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",
     "pg": "^8.16.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "sharp": "^0.35.6",
     "typeorm": "^1.1.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
     "@types/bcrypt": "^6.0.0",
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/passport-jwt": "^4.0.2",
     "eslint": "^10.17.0",
     "typescript": "~5.9.3",

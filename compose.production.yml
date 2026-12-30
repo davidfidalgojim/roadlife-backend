@@ -1,0 +1,16 @@
+services:
+  api:
+    ports: !override
+      - "127.0.0.1:${PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      TRUST_PROXY: "1"
+      PUBLIC_API_URL: https://api-roadlife.davidfidalgo.dev
+      MAIL_HOST: ${MAIL_HOST:?Set MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT:?Set MAIL_PORT}
+      MAIL_USER: ${MAIL_USER:?Set MAIL_USER}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?Set MAIL_PASSWORD}
+      MAIL_FROM: ${MAIL_FROM:?Set MAIL_FROM}
+    restart: unless-stopped
+  db:
+    restart: unless-stopped

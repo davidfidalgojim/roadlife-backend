@@ -37,7 +37,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       where: { id: payload.sid, userId: payload.sub, revokedAt: IsNull(), expiresAt: MoreThan(new Date()) },
       relations: { user: true },
     });
-    if (!session?.user?.isActive) {
+    if (!session?.user?.isActive || !session.user.emailVerifiedAt) {
       throw new UnauthorizedException();
     }
     return toUserProfile(session.user);
