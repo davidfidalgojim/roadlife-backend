@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DataSource, type EntityManager } from 'typeorm';
-import { configuredMatcher, type MapMatcher, type MatchedTrace } from '../geospatial/matcher.js';
+import { configuredMatcher, type EstimatedGap, type MapMatcher, type MatchedTrace } from '../geospatial/matcher.js';
 import { coordinate, processGps, type Coordinate, type Pause, type Sample } from '../geospatial/process-gps.js';
 
-const algorithm='gps-v1';
+const algorithm='gps-v2';
 
 type Claim={route_id:string;attempts:number;lease_token:string};
 type Route={started_at:Date;finished_at:Date;pauses:Pause[]};
@@ -66,8 +66,16 @@ export class RouteWorker {
           }
         }
       }
+      const estimates:EstimatedGap[]=[];
+      if(this.matcher?.estimateGap) {
+        for(const gap of results.gaps.slice(0,12)) {
+          const estimate=await this.matcher.estimateGap(gap).catch(()=>null);
+          if(estimate) estimates.push(estimate);
+        }
+      }
       await this.commit(job,async manager=>{
         await manager.query('DELETE FROM route_road_segments WHERE route_id=$1',[id]);
+        await storeGeometry(manager,id,'estimated',estimates.map(estimate=>estimate.line));
         const first=matches[0];
         await storeGeometry(manager,id,'matched',matches.map(match=>match.line),first && {
           ...first,confidence:Math.min(...matches.map(match=>match.confidence)),
@@ -88,9 +96,12 @@ export class RouteWorker {
         const matchingStatus=!this.matcher?'unconfigured':matches.length===0?'unmatched':matches.length===parts?'matched':'partial';
         await manager.query(`
           UPDATE driving_routes SET processing_status='processed',
-            statistics=statistics || jsonb_build_object('matchingStatus',$2::text,'matchedParts',$3::int,'matchingParts',$4::int)
+            statistics=statistics || jsonb_build_object('matchingStatus',$2::text,'matchedParts',$3::int,'matchingParts',$4::int,
+              'estimatedDistanceMeters',$5::float8,'estimatedGapSeconds',$6::float8,'estimatedGapCount',$7::int)
           WHERE id=$1
-        `,[id,matchingStatus,matches.length,parts]);
+        `,[id,matchingStatus,matches.length,parts,
+          estimates.reduce((total,estimate)=>total+estimate.distanceMeters,0),
+          estimates.reduce((total,estimate)=>total+estimate.seconds,0),estimates.length]);
         await manager.query('DELETE FROM route_jobs WHERE route_id=$1',[id]);
       });
     } catch {

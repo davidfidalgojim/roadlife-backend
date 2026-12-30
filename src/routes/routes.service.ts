@@ -223,12 +223,16 @@ export class RoutesService {
 
   async geometry(owner:string,id:string,kind:string,preview:boolean) {
     await this.owned(this.database.manager,owner,id);
-    if(!['raw','validated','matched','best'].includes(kind)) throw new BadRequestException('Tipo de geometría no válido.');
+    if(!['raw','validated','matched','estimated','best'].includes(kind)) throw new BadRequestException('Tipo de geometría no válido.');
     const [geometry]=await this.database.query(`
       SELECT kind, confidence, network_version AS "networkVersion", algorithm_version AS "algorithmVersion",
         ST_AsGeoJSON(CASE WHEN $3::boolean THEN ST_SimplifyPreserveTopology(geometry,0.00015) ELSE geometry END,6)::jsonb AS geometry
-      FROM route_geometries
-      WHERE route_id=$1 AND (kind=$2 OR $2='best')
+      FROM route_geometries g
+      WHERE route_id=$1 AND (kind=$2 OR ($2='best' AND (
+        kind IN ('validated','raw') OR (kind='matched' AND EXISTS(
+          SELECT 1 FROM driving_routes WHERE id=g.route_id AND statistics->>'matchingStatus'='matched'
+        ))
+      )))
       ORDER BY CASE kind WHEN 'matched' THEN 0 WHEN 'validated' THEN 1 ELSE 2 END LIMIT 1
     `,[id,kind,preview]);
     return geometry ?? null;

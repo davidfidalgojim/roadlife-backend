@@ -125,3 +125,43 @@ test('Persistent batch upload, worker processing, private history and GPX',async
   assert.equal((await post('/routes',metadata)).status,409);
 });
 
+
+test('A slowly recorded walk retains its measured distance after syncing', async () => {
+  const [email] = fixtures();
+  const login = await request('/auth/login', {method:'POST',body:{email,password}});
+  assert.equal(login.status,200);
+  const token = login.body.data.accessToken;
+  const id = randomUUID();
+  const start = Date.now() - 300_000;
+  const path = '/routes/' + id;
+  const points = Array.from({length:287}, (_, index) => ({
+    id:randomUUID(), sequenceNumber:index,
+    timestamp:new Date(start + index * 1000).toISOString(),
+    latitude:40.45 + index * 1.65 / 111195, longitude:-3.7,
+    horizontalAccuracy:8, speed:1.65, speedAccuracy:.6,
+  }));
+  const post = (url, body) => request(url, {method:'POST',token,body});
+  assert.equal((await post('/routes',{id,title:'GPS de prueba',startedAt:points[0].timestamp})).status,201);
+  try {
+    assert.equal((await post(path+'/points/batch',{points})).status,200);
+    assert.equal((await post(path+'/complete',{
+      finishedAt:new Date(start+287_000).toISOString(),pointCount:points.length,pauses:[],
+    })).status,200);
+    let route;
+    for (let attempt=0;attempt<25;attempt++) {
+      const response=await request(path,{token});
+      assert.equal(response.status,200);
+      route=response.body.data;
+      if(route.processingStatus==='processed') break;
+      await sleep(400);
+    }
+    assert.equal(route.processingStatus,'processed');
+    assert.equal(route.statistics.acceptedPointCount,287);
+    assert.ok(route.statistics.distanceMeters>455 && route.statistics.distanceMeters<480);
+    assert.ok(route.statistics.movingTimeSeconds>270);
+    const geometry=await request(path+'/geometry?type=best',{token});
+    assert.equal(geometry.body.data.algorithmVersion,'gps-v2');
+  } finally {
+    await request(path,{method:'DELETE',token});
+  }
+});
