@@ -42,8 +42,8 @@ export class PublicRouteController {
         u.username,u.display_name AS "displayName",
         (r.statistics->>'distanceMeters')::float8 AS "distanceMeters",
         (r.statistics->>'elapsedTimeSeconds')::float8 AS "durationSeconds",
-        CASE WHEN NOT ('map'=ANY(r.hidden_share_fields)) THEN
-          ST_AsGeoJSON(ST_SimplifyPreserveTopology(g.geometry,0.00006),6)::jsonb END AS geometry
+        r.share_trim_meters AS "trimMeters",
+        CASE WHEN NOT ('map'=ANY(r.hidden_share_fields)) THEN ST_AsGeoJSON(g.geometry,8)::jsonb END AS geometry
       FROM driving_routes r JOIN users u ON u.id=r.user_id
       LEFT JOIN route_geometries g ON g.route_id=r.id AND g.kind='validated'
       WHERE r.public_share_id=$1 AND r.sync_status='synced' AND u.is_active AND u.email_verified_at IS NOT NULL

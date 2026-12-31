@@ -8,7 +8,7 @@ import type { BatchPointsDto, CompleteRouteDto, CreateRouteDto, UpdateRouteDto }
 const routeColumns = `id, vehicle_id AS "vehicleId", vehicle_name AS "vehicleName",
   title, description, started_at AS "startedAt", finished_at AS "finishedAt",
   sync_status AS "syncStatus", processing_status AS "processingStatus",
-  expected_points AS "pointCount", share_with_friends AS "shareWithFriends", public_share_id AS "publicShareId", hidden_share_fields AS "hiddenShareFields", statistics`;
+  expected_points AS "pointCount", share_with_friends AS "shareWithFriends", public_share_id AS "publicShareId", hidden_share_fields AS "hiddenShareFields", share_trim_meters AS "shareTrimMeters", statistics`;
 
 type DatabaseRoute = {
   id:string; user_id:string; vehicle_id:string|null; started_at:Date; finished_at:Date|null;

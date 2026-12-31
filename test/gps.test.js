@@ -143,3 +143,20 @@ test('elevation rejects a one-point spike and never counts a jump across a GPS g
   assert.equal(result.stats.elevationLossMeters,0);
   assert.equal(result.stats.maxAltitudeMeters,115);
 });
+
+test('shared-route trimming measures recorded lines across gaps and keeps the gap',async()=>{
+  const {trimRoute}=await import('../dist/social/route-privacy.js');
+  const first=[[0,0],[.001,0],[.002,0]];
+  const second=[[.1,0],[.101,0],[.102,0]];
+  const geometry={type:'MultiLineString',coordinates:[first,second]};
+  assert.deepEqual(trimRoute(geometry,100)?.coordinates,[first.slice(1),second.slice(0,2)]);
+  assert.equal(trimRoute(geometry,250),null);
+  assert.deepEqual(trimRoute(geometry,0),geometry);
+});
+
+test('an out-and-back adds both measured directions',()=>{
+  const points=Array.from({length:61},(_,i)=>
+    sample(i,i+1,-3.7+Math.min(i,60-i)*.0001));
+  const result=processGps(points,[],new Date(1000),new Date(61000));
+  assert.ok(result.stats.distanceMeters>490 && result.stats.distanceMeters<530);
+});

@@ -173,6 +173,14 @@ test('A slowly recorded walk retains its measured distance after syncing', async
     const visible='/exploration/segments?bbox=-3.71,40.44,-3.69,40.46&zoom=13';
     const gps=await request(visible+'&includeGps=true',{token});
     assert.ok(gps.body.data.features.some(feature=>feature.properties.source==='gps'));
+    const future=encodeURIComponent(new Date(Date.now()+86400000).toISOString());
+    const filtered=await request(visible+'&includeGps=true&from='+future,{token});
+    assert.equal(filtered.status,200);
+    assert.deepEqual(filtered.body.data.features,[]);
+    const filteredStats=await request('/exploration/stats?from='+future,{token});
+    assert.equal(filteredStats.status,200);
+    assert.equal(filteredStats.body.data.recordedDistanceMeters,0);
+    assert.equal(filteredStats.body.data.distanceMeters,0);
     const confirmed=await request(visible,{token});
     assert.ok(confirmed.body.data.features.every(feature=>feature.properties.source!=='gps'));
   } finally {
@@ -211,6 +219,11 @@ test('shared routes require acceptance and disappear when visibility or friendsh
     assert.equal((await request(list,{token:friend.token})).body.data.routes.some(route=>route.id===id),false);
     assert.equal((await request(sharing,{method:'PATCH',token:friend.token,body:{enabled:true}})).status,404);
     assert.equal((await request(sharing,{method:'PATCH',token:owner.token,body:{enabled:true}})).status,204);
+    const activity='/social/activity/'+id;
+    const saved='/social/activity?saved=true';
+    assert.equal((await request(activity+'/save',{method:'POST',token:friend.token})).status,204);
+    assert.equal((await request(activity+'/save',{method:'POST',token:friend.token})).status,204);
+    assert.ok((await request(saved,{token:friend.token})).body.data.routes.some(route=>route.id===id));
     const result=await request(shared,{token:friend.token});
     assert.equal(result.status,200);
     assert.equal(result.body.data.title,'Prueba de privacidad');
@@ -220,6 +233,8 @@ test('shared routes require acceptance and disappear when visibility or friendsh
     assert.equal((await request(shared,{token:friend.token})).status,404);
     assert.equal((await request(sharing,{method:'PATCH',token:owner.token,body:{enabled:true}})).status,204);
     assert.equal((await request(manage,{method:'DELETE',token:owner.token})).status,204);
+    assert.equal((await request(activity,{token:friend.token})).status,404);
+    assert.ok(!(await request(saved,{token:friend.token})).body.data.routes.some(route=>route.id===id));
     assert.equal((await request(shared,{token:friend.token})).status,404);
   } finally {
     await request(manage,{method:'DELETE',token:owner.token});
@@ -279,6 +294,11 @@ test('public links are revocable and hidden values stay out of public and friend
     assert.equal(processingStatus,'processed');
     assert.equal((await setPrivacy('public',hiddenFields.filter(field=>field!=='map'))).status,204);
     assert.match((await request('/r/'+token)).body,/<canvas/);
+    const trimmed=await request(privacy,{method:'PATCH',token:owner.token,body:{
+      audience:'public',hiddenFields:hiddenFields.filter(field=>field!=='map'),trimMeters:100,
+    }});
+    assert.equal(trimmed.status,204);
+    assert.doesNotMatch((await request('/r/'+token)).body,/<canvas|id="trace"/);
     assert.equal((await setPrivacy('public')).status,204);
     assert.doesNotMatch((await request('/r/'+token)).body,/<canvas|id="trace"/);
     assert.equal((await setPrivacy('friends')).status,204);

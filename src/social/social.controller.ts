@@ -1,7 +1,7 @@
 import {projectRoute, RoutePrivacy} from './route-privacy.js';
 import {
   BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, NotFoundException,
-  Param, ParseUUIDPipe, Patch, Post, UseGuards,
+  Param, ParseUUIDPipe, Patch, Post, Query, UseGuards,
 } from '@nestjs/common';
 import {InjectDataSource} from '@nestjs/typeorm';
 import {IsBoolean} from 'class-validator';
@@ -25,6 +25,16 @@ const accepted = `EXISTS (
 const routeSummary = `r.id,r.title,r.started_at AS "startedAt",r.hidden_share_fields AS "hiddenFields",
   (r.statistics->>'distanceMeters')::float8 AS "distanceMeters",
   (r.statistics->>'elapsedTimeSeconds')::float8 AS "durationSeconds"`;
+
+const accessible = `
+  r.share_with_friends AND r.sync_status='synced' AND u.is_active AND u.email_verified_at IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM friendships f
+    WHERE f.accepted_at IS NOT NULL
+      AND LEAST(f.requester,f.recipient)=LEAST($1::uuid,r.user_id)
+      AND GREATEST(f.requester,f.recipient)=GREATEST($1::uuid,r.user_id)
+  )
+`;
 
 @Controller('social')
 @UseGuards(JwtAuthGuard, AccountThrottleGuard)
@@ -100,11 +110,63 @@ export class SocialController {
     const rows=await this.db.query(`
       WITH changed AS (
         UPDATE driving_routes SET share_with_friends=($3='friends'),hidden_share_fields=$4::text[],
+          share_trim_meters=COALESCE($5,share_trim_meters),
           public_share_id=CASE WHEN $3='public' THEN COALESCE(public_share_id,gen_random_uuid()) ELSE NULL END
         WHERE user_id=$1 AND id=$2 AND sync_status='synced' RETURNING id
       ) SELECT id FROM changed
-    `,[user.id,id,dto.audience,dto.hiddenFields]);
+    `,[user.id,id,dto.audience,dto.hiddenFields,dto.trimMeters??null]);
     if(!rows.length) throw new NotFoundException();
+  }
+
+  @Get('activity')
+  @Header('Cache-Control','private, no-store')
+  async activity(@CurrentUser() user:UserProfile,@Query('saved') saved?:string,@Query('page') page='0') {
+    if(typeof page!=='string' || !/^\d{1,5}$/.test(page)) throw new BadRequestException('Página no válida.');
+    const rows:Parameters<typeof projectRoute>[0][]=await this.db.query(`
+      SELECT ${routeSummary},u.username,u.display_name AS "displayName"
+      FROM driving_routes r JOIN users u ON u.id=r.user_id
+      WHERE ${accessible} AND (NOT $2::boolean OR EXISTS(
+        SELECT 1 FROM saved_friend_routes s WHERE s.user_id=$1 AND s.route_id=r.id
+      ))
+      ORDER BY r.started_at DESC,r.id DESC LIMIT 21 OFFSET $3
+    `,[user.id,saved==='true',Number(page)*20]);
+    return {data:{routes:rows.slice(0,20).map(row=>projectRoute(row)),hasMore:rows.length>20}};
+  }
+
+  @Get('activity/:id')
+  @Header('Cache-Control','private, no-store')
+  async activityRoute(@CurrentUser() user:UserProfile,@Param('id',ParseUUIDPipe) id:string) {
+    const [row]=await this.db.query(`
+      SELECT ${routeSummary},u.username,u.display_name AS "displayName",r.share_trim_meters AS "trimMeters",
+        CASE WHEN NOT ('map'=ANY(r.hidden_share_fields)) THEN ST_AsGeoJSON(g.geometry,8)::jsonb END AS geometry,
+        EXISTS(SELECT 1 FROM saved_friend_routes s WHERE s.user_id=$1 AND s.route_id=r.id) AS saved
+      FROM driving_routes r JOIN users u ON u.id=r.user_id
+      LEFT JOIN route_geometries g ON g.route_id=r.id AND g.kind='validated'
+      WHERE r.id=$2 AND ${accessible}
+    `,[user.id,id]);
+    if(!row) throw new NotFoundException();
+    return {data:{...projectRoute(row),saved:row.saved}};
+  }
+
+  @Post('activity/:id/save')
+  @HttpCode(204)
+  async save(@CurrentUser() user:UserProfile,@Param('id',ParseUUIDPipe) id:string) {
+    const [row]=await this.db.query(`
+      WITH allowed AS (
+        SELECT r.id FROM driving_routes r JOIN users u ON u.id=r.user_id WHERE r.id=$2 AND ${accessible}
+      ), inserted AS (
+        INSERT INTO saved_friend_routes(user_id,route_id)
+        SELECT $1,id FROM allowed ON CONFLICT DO NOTHING
+      )
+      SELECT id FROM allowed
+    `,[user.id,id]);
+    if(!row) throw new NotFoundException();
+  }
+
+  @Delete('activity/:id/save')
+  @HttpCode(204)
+  async unsave(@CurrentUser() user:UserProfile,@Param('id',ParseUUIDPipe) id:string) {
+    await this.db.query('DELETE FROM saved_friend_routes WHERE user_id=$1 AND route_id=$2',[user.id,id]);
   }
 
   @Get('friends/:id/routes')
@@ -128,7 +190,8 @@ export class SocialController {
   async sharedRoute(@CurrentUser() user:UserProfile,@Param('owner',ParseUUIDPipe) owner:string,@Param('id',ParseUUIDPipe) id:string) {
     const [route]=await this.db.query(`
       SELECT ${routeSummary},u.username,u.display_name AS "displayName",
-        CASE WHEN NOT ('map'=ANY(r.hidden_share_fields)) THEN ST_AsGeoJSON(ST_SimplifyPreserveTopology(g.geometry,0.000035),6)::jsonb END AS geometry
+        r.share_trim_meters AS "trimMeters",
+        CASE WHEN NOT ('map'=ANY(r.hidden_share_fields)) THEN ST_AsGeoJSON(g.geometry,8)::jsonb END AS geometry
       FROM driving_routes r JOIN users u ON u.id=r.user_id
       LEFT JOIN route_geometries g ON g.route_id=r.id AND g.kind='validated'
       WHERE r.user_id=$2 AND r.id=$3 AND r.sync_status='synced' AND r.share_with_friends AND ${accepted}

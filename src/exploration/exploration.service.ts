@@ -19,6 +19,7 @@ const ownerCoverage = `
   FROM driving_routes r JOIN route_road_segments visited ON visited.route_id=r.id
   WHERE r.user_id=$1 AND r.sync_status='synced'
     AND ($2::uuid IS NULL OR r.vehicle_id=$2)
+    AND ($3::timestamptz IS NULL OR r.started_at >= $3)
   GROUP BY visited.segment_id
 `;
 
@@ -32,7 +33,7 @@ export class ExplorationService {
     if(!item) throw new NotFoundException();
   }
 
-  async stats(owner:string,vehicleId?:string) {
+  async stats(owner:string,vehicleId?:string,from?:string) {
     await this.ensureVehicle(owner,vehicleId);
     const [result]=await this.database.query(`
       WITH covered AS (${ownerCoverage})
@@ -42,7 +43,7 @@ export class ExplorationService {
         SELECT sum(ST_Length(ST_LineSubstring(segment.geometry,lower(part)/1e9,upper(part)/1e9)::geography)) AS meters
         FROM unnest(covered.covered) part
       ) length ON true
-    `,[owner,vehicleId??null]);
+    `,[owner,vehicleId??null,from??null]);
     const [recorded]=await this.database.query(`
       SELECT count(*)::int AS "recordedRouteCount",
         COALESCE(sum((statistics->>'distanceMeters')::float8),0)::float8 AS "recordedDistanceMeters",
@@ -51,18 +52,19 @@ export class ExplorationService {
         ))::int AS "unconfirmedRouteCount"
       FROM driving_routes r
       WHERE user_id=$1 AND sync_status='synced' AND statistics ? 'distanceMeters'
-        AND ($2::uuid IS NULL OR vehicle_id=$2)
-    `,[owner,vehicleId??null]);
+        AND ($2::uuid IS NULL OR vehicle_id=$2) AND ($3::timestamptz IS NULL OR r.started_at >= $3)
+    `,[owner,vehicleId??null,from??null]);
     const [latest]=await this.database.query(`
       SELECT ST_AsGeoJSON(ST_EndPoint(ST_GeometryN(g.geometry,ST_NumGeometries(g.geometry))),6)::jsonb->'coordinates' AS center
       FROM driving_routes r JOIN route_geometries g ON g.route_id=r.id AND g.kind='validated'
       WHERE r.user_id=$1 AND r.sync_status='synced' AND ($2::uuid IS NULL OR r.vehicle_id=$2)
+        AND ($3::timestamptz IS NULL OR r.started_at >= $3)
       ORDER BY r.started_at DESC,r.id DESC LIMIT 1
-    `,[owner,vehicleId??null]);
+    `,[owner,vehicleId??null,from??null]);
     return {...result,...recorded,lastRecordedCenter:latest?.center??null};
   }
 
-  private visibleSql() {
+  private visibleSql(periodFilter = '') {
     return `
       SELECT segment.id, segment.geometry, range_agg(int8range(visited.start_offset,visited.end_offset,'[)')) AS covered,
         count(DISTINCT r.id)::int AS visits
@@ -71,14 +73,15 @@ export class ExplorationService {
       JOIN driving_routes r ON r.id=visited.route_id
       WHERE segment.geometry && ST_MakeEnvelope($3,$4,$5,$6,4326)
         AND r.user_id=$1 AND r.sync_status='synced' AND ($2::uuid IS NULL OR r.vehicle_id=$2)
+        ${periodFilter}
       GROUP BY segment.id ORDER BY segment.id LIMIT 2000
     `;
   }
 
-  async segments(owner:string,area:number[],zoom:number,vehicleId?:string,includeGps=false) {
+  async segments(owner:string,area:number[],zoom:number,vehicleId?:string,includeGps=false,from?:string) {
     await this.ensureVehicle(owner,vehicleId);
     const rows=await this.database.query(`
-      WITH visible AS (${this.visibleSql()}), parts AS (
+      WITH visible AS (${this.visibleSql('AND ($8::timestamptz IS NULL OR r.started_at >= $8)')}), parts AS (
         SELECT visible.id,visible.visits,
           ST_SimplifyPreserveTopology(ST_ClipByBox2D(
             ST_LineSubstring(geometry,lower(part)/1e9,upper(part)/1e9),
@@ -87,7 +90,7 @@ export class ExplorationService {
       )
       SELECT id::text,visits, ST_AsGeoJSON(geom,6)::jsonb AS geometry
       FROM parts WHERE NOT ST_IsEmpty(geom) AND ST_Dimension(geom)=1
-    `,[owner,vehicleId??null,...area,Math.min(.01,360/(256*(2**zoom)))]);
+    `,[owner,vehicleId??null,...area,Math.min(.01,360/(256*(2**zoom))),from??null]);
     const features=rows.map((row:{id:string;visits:number;geometry:unknown})=>({
       type:'Feature',properties:{segmentId:row.id,visits:row.visits,source:'confirmed'},geometry:row.geometry,
     }));
@@ -98,6 +101,7 @@ export class ExplorationService {
           FROM route_geometries g JOIN driving_routes r ON r.id=g.route_id
           WHERE g.kind='validated' AND r.user_id=$1 AND r.sync_status='synced'
             AND ($2::uuid IS NULL OR r.vehicle_id=$2)
+            AND ($8::timestamptz IS NULL OR r.started_at >= $8)
             AND g.geometry && ST_MakeEnvelope($3,$4,$5,$6,4326)
           ORDER BY r.started_at DESC,r.id DESC LIMIT 50
         ), clipped AS (
@@ -106,7 +110,7 @@ export class ExplorationService {
         )
         SELECT ST_AsGeoJSON(geom,6)::jsonb AS geometry
         FROM clipped WHERE NOT ST_IsEmpty(geom) AND ST_Dimension(geom)=1
-      `,[owner,vehicleId??null,...area,Math.min(.01,360/(256*(2**zoom)))]) as {geometry:unknown}[];
+      `,[owner,vehicleId??null,...area,Math.min(.01,360/(256*(2**zoom))),from??null]) as {geometry:unknown}[];
       features.unshift(...traces.map(row=>({type:'Feature',properties:{segmentId:'',visits:0,source:'gps'},geometry:row.geometry})));
     }
     return {type:'FeatureCollection',features};
