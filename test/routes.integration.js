@@ -179,3 +179,118 @@ test('A slowly recorded walk retains its measured distance after syncing', async
     await request(path,{method:'DELETE',token});
   }
 });
+
+test('shared routes require acceptance and disappear when visibility or friendship is revoked', async () => {
+  const identities=fixtures();
+  const accounts=await Promise.all(identities.map(async email=>{
+    const login=await request('/auth/login',{method:'POST',body:{email,password}});
+    assert.equal(login.status,200);
+    const token=login.body.data.accessToken;
+    const profile=await request('/users/me',{token});
+    return {...profile.body.data,token};
+  }));
+  const [owner,friend]=accounts;
+  const id=randomUUID();
+  const personal='/routes/'+id;
+  const sharing='/social/routes/'+id;
+  const shared='/social/friends/'+owner.id+'/routes/'+id;
+  const list='/social/friends/'+owner.id+'/routes';
+  const manage='/social/friends/'+friend.id;
+  const now=Date.now()-4000;
+  try {
+    assert.equal((await request('/routes',{method:'POST',token:owner.token,body:{
+      id,title:'Prueba de privacidad',startedAt:new Date(now).toISOString(),
+    }})).status,201);
+    assert.equal((await request(personal+'/complete',{method:'POST',token:owner.token,body:{
+      finishedAt:new Date(now+3000).toISOString(),pointCount:0,pauses:[],
+    }})).status,200);
+    assert.equal((await request('/social/friends/'+friend.username,{method:'POST',token:owner.token})).status,200);
+    assert.equal((await request(manage+'/accept',{method:'PATCH',token:owner.token})).status,404);
+    assert.equal((await request(shared,{token:friend.token})).status,404);
+    assert.equal((await request('/social/friends/'+owner.id+'/accept',{method:'PATCH',token:friend.token})).status,204);
+    assert.equal((await request(list,{token:friend.token})).body.data.routes.some(route=>route.id===id),false);
+    assert.equal((await request(sharing,{method:'PATCH',token:friend.token,body:{enabled:true}})).status,404);
+    assert.equal((await request(sharing,{method:'PATCH',token:owner.token,body:{enabled:true}})).status,204);
+    const result=await request(shared,{token:friend.token});
+    assert.equal(result.status,200);
+    assert.equal(result.body.data.title,'Prueba de privacidad');
+    assert.equal(result.body.data.statistics,undefined);
+    assert.equal((await request(personal,{token:friend.token})).status,404);
+    assert.equal((await request(sharing,{method:'PATCH',token:owner.token,body:{enabled:false}})).status,204);
+    assert.equal((await request(shared,{token:friend.token})).status,404);
+    assert.equal((await request(sharing,{method:'PATCH',token:owner.token,body:{enabled:true}})).status,204);
+    assert.equal((await request(manage,{method:'DELETE',token:owner.token})).status,204);
+    assert.equal((await request(shared,{token:friend.token})).status,404);
+  } finally {
+    await request(manage,{method:'DELETE',token:owner.token});
+    await request(personal,{method:'DELETE',token:owner.token});
+  }
+});
+
+test('public links are revocable and hidden values stay out of public and friend responses', async () => {
+  const identities=fixtures();
+  const accounts=await Promise.all(identities.map(async email=>{
+    const login=await request('/auth/login',{method:'POST',body:{email,password}});
+    assert.equal(login.status,200);
+    const token=login.body.data.accessToken;
+    const profile=await request('/users/me',{token});
+    return {...profile.body.data,token};
+  }));
+  const [owner,friend]=accounts;
+  const id=randomUUID();
+  const own='/routes/'+id;
+  const privacy='/social/routes/'+id+'/privacy';
+  const shared='/social/friends/'+owner.id+'/routes/'+id;
+  const manage='/social/friends/'+friend.id;
+  const start=Date.now()-4000;
+  const hiddenFields=['title','author','date','distance','duration','map'];
+  const setPrivacy=(audience, fields=hiddenFields)=>request(privacy,{method:'PATCH',token:owner.token,body:{audience,hiddenFields:fields}});
+  const publicId=async()=> (await request(own,{token:owner.token})).body.data.publicShareId;
+  try {
+    assert.equal((await request('/routes',{method:'POST',token:owner.token,body:{
+      id,title:'SECRET-ROUTE-TITLE',startedAt:new Date(start).toISOString(),
+    }})).status,201);
+    const points=Array.from({length:3},(_,index)=>({
+      id:randomUUID(),sequenceNumber:index,timestamp:new Date(start+index*1000).toISOString(),
+      latitude:40.45,longitude:-3.7+index*.0001,horizontalAccuracy:4,speed:8,
+    }));
+    assert.equal((await request(own+'/points/batch',{method:'POST',token:owner.token,body:{points}})).status,200);
+    assert.equal((await request(own+'/complete',{method:'POST',token:owner.token,body:{
+      finishedAt:new Date(start+3000).toISOString(),pointCount:points.length,pauses:[],
+    }})).status,200);
+    assert.equal((await request(privacy,{method:'PATCH',token:friend.token,body:{audience:'public',hiddenFields}})).status,404);
+    assert.equal((await setPrivacy('public',['unexpected'])).status,400);
+    assert.equal((await setPrivacy('public')).status,204);
+    const token=await publicId();
+    assert.ok(token && token!==id);
+    const page=await request('/r/'+token);
+    assert.equal(page.status,200);
+    assert.doesNotMatch(page.body,/SECRET-ROUTE-TITLE|<canvas|Distancia|Duración/);
+    assert.ok(!page.body.includes(owner.username));
+    assert.equal((await setPrivacy('public',hiddenFields.filter(field=>field!=='title'))).status,204);
+    assert.equal(await publicId(),token);
+    assert.match((await request('/r/'+token)).body,/SECRET-ROUTE-TITLE/);
+    let processingStatus;
+    for(let attempt=0;attempt<25;attempt++){
+      processingStatus=(await request(own,{token:owner.token})).body.data.processingStatus;
+      if(processingStatus==='processed') break;
+      await sleep(400);
+    }
+    assert.equal(processingStatus,'processed');
+    assert.equal((await setPrivacy('public',hiddenFields.filter(field=>field!=='map'))).status,204);
+    assert.match((await request('/r/'+token)).body,/<canvas/);
+    assert.equal((await setPrivacy('public')).status,204);
+    assert.doesNotMatch((await request('/r/'+token)).body,/<canvas|id="trace"/);
+    assert.equal((await setPrivacy('friends')).status,204);
+    assert.equal((await request('/r/'+token)).status,404);
+    assert.equal((await request('/social/friends/'+friend.username,{method:'POST',token:owner.token})).status,200);
+    assert.equal((await request('/social/friends/'+owner.id+'/accept',{method:'PATCH',token:friend.token})).status,204);
+    assert.deepEqual((await request(shared,{token:friend.token})).body.data,{id});
+    assert.equal((await setPrivacy('public')).status,204);
+    assert.notEqual(await publicId(),token);
+    assert.equal((await request(shared,{token:friend.token})).status,404);
+  } finally {
+    await request(manage,{method:'DELETE',token:owner.token});
+    await request(own,{method:'DELETE',token:owner.token});
+  }
+});

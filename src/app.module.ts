@@ -1,3 +1,4 @@
+import { SocialModule } from './social/social.module.js';
 import { ExplorationModule } from './exploration/exploration.module.js';
 import { StatisticsModule } from './statistics/statistics.module.js';
 import { Module } from '@nestjs/common';
@@ -22,6 +23,7 @@ import { RoutesModule } from './routes/routes.module.js';
     RoutesModule,
     ExplorationModule,
     StatisticsModule,
+    SocialModule,
   ],
   controllers: [HealthController],
 })

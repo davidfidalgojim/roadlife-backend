@@ -8,7 +8,7 @@ import type { BatchPointsDto, CompleteRouteDto, CreateRouteDto, UpdateRouteDto }
 const routeColumns = `id, vehicle_id AS "vehicleId", vehicle_name AS "vehicleName",
   title, description, started_at AS "startedAt", finished_at AS "finishedAt",
   sync_status AS "syncStatus", processing_status AS "processingStatus",
-  expected_points AS "pointCount", statistics`;
+  expected_points AS "pointCount", share_with_friends AS "shareWithFriends", public_share_id AS "publicShareId", hidden_share_fields AS "hiddenShareFields", statistics`;
 
 type DatabaseRoute = {
   id:string; user_id:string; vehicle_id:string|null; started_at:Date; finished_at:Date|null;
@@ -223,12 +223,12 @@ export class RoutesService {
 
   async geometry(owner:string,id:string,kind:string,preview:boolean) {
     await this.owned(this.database.manager,owner,id);
-    if(!['raw','validated','matched','estimated','best'].includes(kind)) throw new BadRequestException('Tipo de geometría no válido.');
+    if(!['raw','validated','matched','estimated','best','gps'].includes(kind)) throw new BadRequestException('Tipo de geometría no válido.');
     const [geometry]=await this.database.query(`
       SELECT kind, confidence, network_version AS "networkVersion", algorithm_version AS "algorithmVersion",
         ST_AsGeoJSON(CASE WHEN $3::boolean THEN ST_SimplifyPreserveTopology(geometry,0.00015) ELSE geometry END,6)::jsonb AS geometry
       FROM route_geometries g
-      WHERE route_id=$1 AND (kind=$2 OR ($2='best' AND (
+      WHERE route_id=$1 AND (kind=$2 OR ($2='gps' AND kind IN ('validated','raw')) OR ($2='best' AND (
         kind IN ('validated','raw') OR (kind='matched' AND EXISTS(
           SELECT 1 FROM driving_routes WHERE id=g.route_id AND statistics->>'matchingStatus'='matched'
         ))
